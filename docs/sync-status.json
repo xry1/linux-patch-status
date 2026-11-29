@@ -1,7 +1,8 @@
 {
-  "last_checked_at": "2026-11-27T11:01:55+08:00",
+  "last_checked_at": "2026-11-29T09:01:43+08:00",
   "content_updated_at": "2026-11-27T11:01:55+08:00",
-  "check_result": "updated",
+  "check_result": "error",
   "source": "results-thread-runyu.xiao-seu.edu.cn.mbox.gz",
-  "report_revision": "aa67053a55e1f889:mainline:c9ad3ad7583954ac"
+  "report_revision": "aa67053a55e1f889:mainline:c9ad3ad7583954ac",
+  "error": "Lore download unavailable: browser URL verification blocked"
 }
