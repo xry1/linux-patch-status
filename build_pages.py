@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 
+import cve_checks
 import patch_status_dashboard as dashboard
 
 ROOT = Path(__file__).resolve().parent
@@ -42,6 +43,7 @@ def build(report=None, archive=None, sync_error=None):
         # A successful check with no content changes updates only the tiny status file.
         if previous['records'] == payload['records'] and previous.get('author_email') == payload.get('author_email'):
             payload = dict(previous)
+    payload = cve_checks.decorate(payload)
     payload["hosting_mode"] = "pages"
     payload["hosting_repository"] = "xry1/linux-patch-status"
     dashboard.save_report(SITE, payload)
