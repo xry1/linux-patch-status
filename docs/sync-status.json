@@ -1,8 +1,8 @@
 {
-  "last_checked_at": "2026-11-30T09:10:25+08:00",
+  "last_checked_at": "2026-12-01T09:07:19+08:00",
   "content_updated_at": "2026-11-27T11:01:55+08:00",
   "check_result": "error",
   "source": "results-thread-runyu.xiao-seu.edu.cn.mbox.gz",
-  "report_revision": "aa67053a55e1f889:mainline:c9ad3ad7583954ac:cve:2026-11-30T01:07:28+00:00:",
+  "report_revision": "aa67053a55e1f889:mainline:c9ad3ad7583954ac:cve:2026-12-01T01:04:38+00:00:",
   "error": "Lore full threads download blocked by local browser policy"
 }
