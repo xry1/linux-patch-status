@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent
 if ROOT.name == 'outputs':
     ROOT = ROOT.parent / 'github-pages'
 STORE = ROOT / 'local' / 'applied_cve_checks.json'
+BEIJING_TIME = timezone(timedelta(hours=8))
 
 
 def targets(records):
@@ -41,15 +42,15 @@ def read_store():
 
 
 def due(snapshot, now):
-    # Gate each local calendar day, including failed attempts; failures retry tomorrow.
-    now_date = now.astimezone().date()
+    # Gate each Beijing calendar day, including failed attempts.
+    now_date = now.astimezone(BEIJING_TIME).date()
     last_attempt = snapshot.get('attempted_at')
-    if last_attempt and now_date <= datetime.fromisoformat(last_attempt).astimezone().date():
+    if last_attempt and now_date <= datetime.fromisoformat(last_attempt).astimezone(BEIJING_TIME).date():
         return False
     last = snapshot.get('completed_at')
     if snapshot.get('source_error') or any(e.get('state') == 'error' for e in snapshot.get('records', {}).values()):
         return True
-    return not last or now_date >= datetime.fromisoformat(last).astimezone().date() + timedelta(days=1)
+    return not last or now_date > datetime.fromisoformat(last).astimezone(BEIJING_TIME).date()
 
 
 def query_commit(sha):
@@ -177,11 +178,51 @@ def save(snapshot):
             os.unlink(name)
 
 
+def association_key(match):
+    return match['id'], match['commit']
+
+
+def unverified_associations(entry):
+    return {association_key(match) for match in entry.get('candidates', [])
+            if match.get('cvelist', {}).get('state') == 'error'}
+
+
+def retained_confirmations(entry, source_failed=False):
+    if 'retained_matches' in entry:
+        return entry['retained_matches']
+    # Older snapshots stored the last successful check as a whole.
+    previous = entry.get('previous_check') or {}
+    unavailable = unverified_associations(entry)
+    return [{**match, 'confirmed_at': previous.get('at')}
+            for match in previous.get('matches', [])
+            if match['commit'] in entry['commits']
+            and (source_failed or association_key(match) in unavailable)]
+
+
+def reconcile_confirmations(entry, prior, source_failed=False, prior_source_failed=False):
+    last_confirmed = {association_key(match): match
+                      for match in retained_confirmations(prior, prior_source_failed)}
+    for match in prior.get('matches', []):
+        last_confirmed[association_key(match)] = {**match, 'confirmed_at': prior.get('at')}
+    current = {association_key(match) for match in entry['matches']}
+    unavailable = unverified_associations(entry)
+    entry['retained_matches'] = []
+    entry['removed_matches'] = []
+    for key, match in last_confirmed.items():
+        if key in current or match['commit'] not in entry['commits']:
+            continue
+        if source_failed or key in unavailable:
+            entry['retained_matches'].append(match)
+        else:
+            entry['removed_matches'].append(match)
+
+
 def overlay(records, snapshot=None):
     snapshot = read_store() if snapshot is None else snapshot
     selected = targets(records)
     for r in records:
         r['cve_matches'] = []
+        r['cve_retained_matches'] = []
         r['cve_query'] = {}
         r['cve_state'] = 'pending_review' if r.get('cves_in_mail') else 'unqueried'
         entry = snapshot.get('records', {}).get(r['id'])
@@ -198,6 +239,7 @@ def overlay(records, snapshot=None):
         r['cve_query'] = {**entry, 'official_source': snapshot.get('official_source', {}),
                           'source_error': snapshot.get('source_error', '')}
         r['cve_matches'] = entry.get('matches', [])
+        r['cve_retained_matches'] = retained_confirmations(entry, bool(snapshot.get('source_error')))
         r['cve_state'] = entry['state']
         if entry['state'] == 'unmatched' and r.get('cves_in_mail'):
             r['cve_state'] = 'pending_review'
@@ -212,7 +254,8 @@ def decorate(payload):
     resolve_maintainer_commits.overlay(payload['records'])
     snapshot = read_store()
     overlay(payload['records'], snapshot)
-    payload['cve_confirmed_records'] = sum(bool(r.get('cve_matches')) for r in payload['records'])
+    payload['cve_confirmed_records'] = sum(bool(r['cve_matches'] or r['cve_retained_matches'])
+                                           for r in payload['records'])
     payload['cve_candidate_records'] = sum(r.get('cve_state') == 'pending_review' for r in payload['records'])
     if set(targets(payload['records'])) & set(snapshot.get('records', {})):
         payload['revision'] = payload.get('revision', '').split(':cve:')[0] + ':cve:' + snapshot.get('attempted_at', '') + ':' + snapshot.get('severity_checked_at', '')
@@ -272,20 +315,15 @@ def main():
     result = check(payload['records'])
     if not result['completed_at']:
         result['completed_at'] = old.get('completed_at')
-    # Keep the prior successful evidence for failed requests, explicitly dated.
     for key, entry in result['records'].items():
         prior = old.get('records', {}).get(key)
+        if prior and old.get('schema') == 2:
+            reconcile_confirmations(entry, prior, bool(result.get('source_error')),
+                                    bool(old.get('source_error')))
         if prior and prior['commits'] == entry['commits']:
             entry['osv_query'] = prior.get('osv_query', {}) if old.get('schema') == 2 else {
                 k: v for k, v in prior.items() if k not in {'candidates', 'previous_check'}}
             entry['osv_affected'] = prior.get('osv_affected', []) if old.get('schema') == 2 else prior.get('candidates', [])
-            if entry['state'] != 'error' and old.get('schema') == 2:
-                current = {(m['id'], m['commit']) for m in entry.get('matches', [])}
-                entry['removed_matches'] = [m for m in prior.get('matches', [])
-                                            if (m['id'], m['commit']) not in current]
-        if entry['state'] == 'error' and prior and prior['commits'] == entry['commits']:
-            if old.get('schema') == 2:
-                entry['previous_check'] = prior.get('previous_check', prior) if prior['state'] == 'error' else prior
     save(result)
     from collections import Counter
     print(json.dumps({'applied_patches': len(result['records']),

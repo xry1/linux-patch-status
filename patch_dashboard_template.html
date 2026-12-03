@@ -211,7 +211,7 @@ function initializeWorkspace(){
   function restore(){const query=new URLSearchParams(location.search);select(query.get('view'));selectMail(query.get('mailView'));}
   window.addEventListener('popstate',restore);restore();
 }
-const cvList=r=>[...new Set([...(r.cves_in_mail||[]),...(r.cve_matches||[]).map(x=>x.id),...(r.cve_query?.candidates||[]).map(x=>x.id)])];
+const cvList=r=>[...new Set([...(r.cves_in_mail||[]),...confirmedMatches(r).map(x=>x.id),...(r.cve_query?.candidates||[]).map(x=>x.id)])];
 const idOf=m=>m.message_id||m.link||[m.sender,m.date,m.subject].join('|');
 const dateOf=m=>m.date_iso?new Date(m.date_iso).toLocaleString('zh-CN',{hour12:false}):m.date||'日期未知';
 const timeText=t=>t?new Date(t).toLocaleString('zh-CN',{hour12:false}):'暂无记录';
@@ -253,33 +253,47 @@ function severityHtml(c){
     (s.vector?'<details><summary>评分依据'+(s.ratings?.length>1?' · '+s.ratings.length+' 份评估':'')+'</summary>'+esc(s.vector)+(s.ratings||[]).map(r=>'<p>'+esc(r.role+' / '+r.provider+' · CVSS '+r.version+' · '+r.score+' · '+r.vector)+'</p>').join('')+'</details>':'')+
     (c.severity_error?'<small class="check-error">评分更新失败，请核对原始记录</small>':'');
 }
+function confirmedMatches(record){
+  return [...(record.cve_matches||[]), ...(record.cve_retained_matches||[])];
+}
 function cveStatistics(items){
-  const applied=items.filter(r=>r.kind==='patch'&&r.signals?.applied), byCve=new Map(), linked=new Set();
+  const applied=items.filter(r=>r.kind==='patch'&&r.signals?.applied), byCve=new Map(), linked=new Set(), rechecked=new Set();
   const counts={confirmed:0,unmatched:0,missing_commit:0,pending_review:0,error:0,unqueried:0};
   for(const r of applied){
     const state=Object.hasOwn(counts,r.cve_state)?r.cve_state:'unqueried';counts[state]++;
-    if(state!=='confirmed')continue;
-    for(const match of r.cve_matches||[]){
+    for(const match of confirmedMatches(r)){
       if(!/^CVE-\d{4}-\d{4,}$/.test(match.id))continue;
       if(!byCve.has(match.id))byCve.set(match.id,new Map());
       byCve.get(match.id).set(r.id,r);linked.add(r.id);
     }
+    for(const match of r.cve_matches||[])rechecked.add(match.id);
   }
-  return {applied,counts,byCve,linked};
+  const retainedCount=[...byCve.keys()].filter(id=>!rechecked.has(id)).length;
+  return {applied,counts,byCve,linked,retainedCount};
 }
 function renderCveStatistics(){
-  const s=cveStatistics(records), cards=[['已确认 CVE',s.byCve.size,'按 CVE 编号去重'],['关联补丁',s.linked.size,'已确认的 Applied 子补丁'],['官方暂未匹配',s.counts.unmatched,'不代表没有 CVE'],['缺少修复提交',s.counts.missing_commit,'尚无法精确查询'],['待核实 / 查询失败',s.counts.pending_review+s.counts.error,'待核实 '+s.counts.pending_review+' · 失败 '+s.counts.error]];
+  const s=cveStatistics(records);
+  const confirmationNote=s.retainedCount?'本次确认 '+(s.byCve.size-s.retainedCount)+' · 沿用上次确认 '+s.retainedCount:'按 CVE 编号去重';
+  const cards=[['已确认 CVE',s.byCve.size,confirmationNote],['关联补丁',s.linked.size,'已确认的 Applied 子补丁'],['官方暂未匹配',s.counts.unmatched,'不代表没有 CVE'],['缺少修复提交',s.counts.missing_commit,'尚无法精确查询'],['待核实 / 查询失败',s.counts.pending_review+s.counts.error,'待核实 '+s.counts.pending_review+' · 失败 '+s.counts.error]];
   $('cveStats').innerHTML=cards.map(([label,count,note])=>'<div class="stat"><span>'+esc(label)+'</span><strong>'+count+'</strong><div class="sub">'+esc(note)+'</div></div>').join('');
-  $('cveStatsScope').textContent='范围：全部 '+s.applied.length+' 个 Applied 子补丁，未查询 '+s.counts.unqueried+' 个；不随下方筛选变化。同一 CVE 只计一次，同一补丁关联多个 CVE 仍只计一个补丁。Series 的 Applied 统计仍按一组；OSV 受影响信息及待核实、失败结果不计入已确认。';
+  $('cveStatsScope').textContent='覆盖 '+s.applied.length+' 个 Applied 子补丁，未查询 '+s.counts.unqueried+' 个。CVE 和补丁均去重。复查请求失败时沿用已有确认，详情显示证据和确认时间。';
   const times=[...new Set(s.applied.map(r=>r.cve_query?.at).filter(Boolean))].sort();
-  $('cveStatsTime').textContent=times.length?'官方核查时间：'+timeText(times.at(-1))+(times.length>1?'（部分补丁结果来自较早核查，请查看各项证据）':''):'尚无官方核查记录。';
+  $('cveStatsTime').textContent=times.length?'最近一次核查 '+timeText(times.at(-1))+(times.length>1?'（各项核查时间见详情）':''):'尚无官方核查记录。';
   const ids=[...s.byCve.keys()].sort((a,b)=>b.localeCompare(a,undefined,{numeric:true}));
-  const ratings=new Map(ids.map(id=>[id,[...s.byCve.get(id).values()].flatMap(r=>r.cve_matches||[]).find(m=>m.id===id)]));
+  const ratings=new Map(ids.map(id=>{
+    const patches=[...s.byCve.get(id).values()];
+    const current=patches.flatMap(r=>r.cve_matches||[]).find(m=>m.id===id);
+    return [id,current||patches.flatMap(r=>r.cve_retained_matches||[]).find(m=>m.id===id)];
+  }));
   const severityCounts={critical:0,high:0,medium:0,low:0,unknown:0,none:0};
   for(const m of ratings.values()){const level=m?.severity?.level;severityCounts[Object.hasOwn(severityCounts,level)?level:'unknown']++;}
   $('cveSeverityStats').innerHTML=Object.entries(severityCounts).filter(([level,n])=>level!=='none'||n).map(([level,n])=>'<div class="stat severity-'+level+'"><span>'+severityLabels[level]+'</span><strong>'+n+'</strong><div class="sub">按 CVE 编号去重</div></div>').join('');
   $('cveListTitle').textContent='查看已确认 CVE 清单 · '+ids.length+' 个编号 / '+s.linked.size+' 个补丁';
-  $('cveList').innerHTML=ids.map(id=>'<tr><td>'+safeLink('https://www.cve.org/CVERecord?id='+encodeURIComponent(id),id)+'</td><td>'+severityHtml(ratings.get(id))+'</td><td>'+[...s.byCve.get(id).values()].map(r=>'<button class="evidence-link" data-record="'+esc(r.id)+'" data-context="1">'+esc(r.title)+'</button>').join('')+'</td></tr>').join('')||'<tr><td colspan="3" class="empty">暂无已确认的 CVE 修复关联。</td></tr>';
+  $('cveList').innerHTML=ids.map(id=>'<tr><td>'+safeLink('https://www.cve.org/CVERecord?id='+encodeURIComponent(id),id)+'</td><td>'+severityHtml(ratings.get(id))+'</td><td>'+[...s.byCve.get(id).values()].map(r=>{
+    const retained=(r.cve_retained_matches||[]).some(m=>m.id===id);
+    return '<button class="evidence-link" data-record="'+esc(r.id)+'" data-context="1">'+esc(r.title)+'</button>'+
+      (retained?'<small class="check-error">含上次确认的关联 · 本次复查失败</small>':'');
+  }).join('')+'</td></tr>').join('')||'<tr><td colspan="3" class="empty">暂无已确认的 CVE 修复关联。</td></tr>';
 }
 function renderSummary(){
   renderCveStatistics();
@@ -450,7 +464,9 @@ function recordRow(r,q,changed,options={}){
     const reply=r.messages.filter(isReply).at(-1), unread=unreadCount(r), change=changed.get(r.id);
     const hit=q&&!r.title.toLowerCase().includes(q)?r.messages.find(m=>[m.subject,m.sender,m.body||'',m.message_id].join('\n').toLowerCase().includes(q)):null;
     const delta=focusView==='changes'&&change?'<div class="search-hit">新增 '+change.added_message_ids.length+' 封 · 补全 '+change.updated_message_ids.length+' 封'+(change.status_changed?' · 状态 '+esc(change.before)+' → '+esc(change.after):'')+'</div>':'';
-    const cveText=r.cve_state==='confirmed'?'已确认修复关联 · '+[...new Set((r.cve_matches||[]).map(x=>x.id))].join('、'):r.cve_state==='pending_review'?'CVE 关联待核实':r.cve_state==='unmatched'?'官方记录暂未匹配':r.cve_state==='missing_commit'?'缺少已核实修复 commit':r.cve_state==='error'?'官方 CVE 查询失败 / 不完整':'官方 CVE 尚未查询';
+    const cveIds=[...new Set(confirmedMatches(r).map(x=>x.id))];
+    const cveStatus={pending_review:'有 CVE 关联待核实',unmatched:'官方记录暂未匹配',missing_commit:'缺少已核实修复 commit',error:'本次复查失败或不完整',unqueried:'官方 CVE 尚未查询'}[r.cve_state];
+    const cveText=[cveIds.length?'已确认修复关联 · '+cveIds.join('、'):'',cveStatus].filter(Boolean).join(' · ');
     const cover=coverProgress(r);
     const basis=cover?'<div class="patch-meta">'+esc(cover)+'</div>':r.acceptance_basis==='reverted_verified'?'<div class="patch-meta">已核实回退 · 保留历史接收记录</div>':r.acceptance_basis==='mainline_verified'?'<div class="patch-meta">主线历史已核实'+(r.mainline_commits.some(c=>c.attribution==='signed_off')?' · Signed-off-by 参与':'')+'</div>':r.acceptance_basis==='mail_confirmation'?'<div class="patch-meta">明确接收邮件 · 主线未核实</div>':'';
     const related=r.related_mainline_commits?.length?'<div class="attention-note">存在其他作者的同题主线提交，未计入你的 Applied。</div>':'';
@@ -458,16 +474,18 @@ function recordRow(r,q,changed,options={}){
 }
 function cveContext(r){
   const q=r.cve_query||{}, source=q.official_source||{};
-  const matches=(items,label)=>(items||[]).map(c=>'<div class="event"><b>'+esc(label)+' · '+safeLink('https://www.cve.org/CVERecord?id='+encodeURIComponent(c.id),c.id)+'</b><p>'+esc(c.title||'')+'</p>'+severityHtml(c)+'<code>'+esc(c.commit)+'</code><p>'+safeLink(c.proof?.source,'Linux CNA 修复证据')+' · '+safeLink(c.cvelist?.source,'CVE 官方 JSON')+'</p><small>'+esc(c.proof?.evidence||'')+'</small></div>').join('');
+  const matches=(items,label)=>(items||[]).map(c=>'<div class="event"><b>'+esc(label)+' · '+safeLink('https://www.cve.org/CVERecord?id='+encodeURIComponent(c.id),c.id)+'</b>'+(c.confirmed_at?'<small>上次确认 '+esc(timeText(c.confirmed_at))+'</small>':'')+'<p>'+esc(c.title||'')+'</p>'+severityHtml(c)+'<code>'+esc(c.commit)+'</code><p>'+safeLink(c.proof?.source,'Linux CNA 修复证据')+' · '+safeLink(c.cvelist?.source,'CVE 官方 JSON')+'</p><small>'+esc(c.proof?.evidence||'')+'</small></div>').join('');
   return '<h3>CVE 修复关联 · 官方记录</h3><p class="legend">'+(q.at?'核查时间：'+esc(timeText(q.at)):'尚未执行官方修复提交匹配')+'。只确认明确的修复 SHA；暂未匹配不代表没有 CVE。</p>'+
     (source.revision?'<p class="legend">Linux CNA 数据版本 '+esc(source.revision.slice(0,12))+' · 源更新时间 '+esc(timeText(source.committed_at))+' · '+source.published_records+' 条已发布记录</p>':'')+
-    matches(r.cve_matches,'已确认')+matches(q.candidates,'待核实')+
+    matches(r.cve_matches,'本次确认')+matches(r.cve_retained_matches,'沿用上次确认 · 本次复查失败')+
+    matches((q.candidates||[]).filter(c=>c.cvelist?.state!=='error'),'待核实')+
+    matches((q.candidates||[]).filter(c=>c.cvelist?.state==='error'&&
+      !(r.cve_retained_matches||[]).some(m=>m.id===c.id&&m.commit===c.commit)),'交叉核对失败')+
     ((q.removed_matches||[]).length?'<details><summary>原关联已撤销或待重新核实：官方记录发生变化</summary>'+matches(q.removed_matches,'历史关联，当前不再确认')+'</details>':'')+
     (q.state==='missing_commit'?'<p class="attention-note">已有接收邮件，但尚未核实接收后的完整修复提交。</p>':'')+
     (q.state==='missing_commit'&&r.maintainer_lookup?.reason?'<p class="legend">维护者仓库核查：'+esc(r.maintainer_lookup.reason.includes('HTTP 429')?'服务限流，本轮未完成；后续任务重试。':r.maintainer_lookup.reason)+'</p>':'')+
     (q.state==='unmatched'?'<p class="legend">本轮官方记录暂未匹配。</p>':'')+
     ((q.errors||[]).length?'<p class="attention-note">本次核查失败：'+esc(q.errors.join('；'))+'</p>':'')+
-    (q.previous_check?'<details><summary>上次核查证据（不是本次成功结果）· '+esc(timeText(q.previous_check.at))+'</summary>'+matches(q.previous_check.matches,'历史记录')+'</details>':'')+
     (q.commits?.length?'<p class="legend">本轮查询提交：'+q.commits.map(esc).join('、')+'</p>':'')+
     (r.maintainer_commits||[]).map(c=>'<p class="legend">维护者树已核实：'+safeLink(c.source,c.sha)+' · '+esc(c.branch)+'；不表示已进入主线。</p>').join('')+
     ((r.osv_candidates||[]).length?'<details><summary>OSV 版本受影响信息 · 不计入补丁 CVE 关联</summary><p class="legend">查询于 '+esc(timeText(r.osv_query?.at))+'。这是整个源码版本的受影响情况，不是本补丁的修复归属。</p>'+r.osv_candidates.map(c=>'<p>'+safeLink(c.source,c.id)+' · '+esc(c.summary||'')+'</p>').join('')+'</details>':'');

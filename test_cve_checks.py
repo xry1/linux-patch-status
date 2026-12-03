@@ -75,6 +75,34 @@ class Checks(unittest.TestCase):
         c.overlay([r], {'schema':2,'records':{}})
         self.assertEqual(r['cve_matches'],[])
 
+    def test_retains_only_failed_associations_across_checks(self):
+        sha = 'a' * 40
+        first, second = [{'id': f'CVE-2026-{n}', 'commit': sha} for n in (12345, 12346)]
+        date = '2026-12-02T01:11:09+00:00'
+        confirmed = {'at': date, 'commits': [sha], 'matches': [first, second]}
+        failed = {**first, 'cvelist': {'state': 'error'}}
+        rejected = {**second, 'cvelist': {'state': 'REJECTED'}}
+        legacy = {'commits': [sha], 'state': 'error', 'matches': [],
+                  'previous_check': confirmed, 'candidates': [failed, rejected]}
+        r = record()
+        c.overlay([r], {'schema': 2, 'records': {'a': legacy}})
+        retained = {**first, 'confirmed_at': date}
+        self.assertEqual(r['cve_retained_matches'], [retained])
+        self.assertEqual(r['cve_state'], 'error')
+
+        partial = {'commits': [sha], 'matches': [], 'candidates': [failed, rejected]}
+        c.reconcile_confirmations(partial, confirmed)
+        self.assertEqual(partial['retained_matches'], [retained])
+        self.assertEqual(partial['removed_matches'], [{**second, 'confirmed_at': date}])
+        outage = {'commits': [sha, 'd' * 40], 'matches': [], 'candidates': []}
+        c.reconcile_confirmations(outage, partial, source_failed=True)
+        self.assertEqual(outage['retained_matches'], [retained])
+        self.assertFalse(outage['removed_matches'])
+        corrected = {'commits': [sha], 'matches': [], 'candidates': []}
+        c.reconcile_confirmations(corrected, outage)
+        self.assertFalse(corrected['retained_matches'])
+        self.assertEqual(corrected['removed_matches'], [retained])
+
 
 if __name__ == '__main__':
     unittest.main()
