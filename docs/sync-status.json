@@ -1,8 +1,8 @@
 {
-  "last_checked_at": "2026-12-02T10:14:44+09:00",
+  "last_checked_at": "2026-12-03T09:12:46+09:00",
   "content_updated_at": "2026-11-27T11:01:55+08:00",
   "check_result": "error",
   "source": "results-thread-runyu.xiao-seu.edu.cn.mbox.gz",
-  "report_revision": "aa67053a55e1f889:mainline:c9ad3ad7583954ac:cve:2026-12-02T01:11:09+00:00:",
-  "error": "Lore download failed: Chrome blocked this download"
+  "report_revision": "aa67053a55e1f889:mainline:c9ad3ad7583954ac:cve:2026-12-03T00:02:05+00:00:",
+  "error": "Lore download not performed: Chrome window unavailable"
 }
