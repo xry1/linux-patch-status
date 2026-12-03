@@ -62,6 +62,7 @@ dialog{padding:0;border:1px solid var(--line);border-radius:12px;background:var(
   </section>
   <p class="legend" id="topicLegend"></p>
   <p class="legend" id="calibrationNotice"></p>
+  <p class="legend" id="mainlineSync"></p>
   <p class="legend" id="seriesNotice"></p>
   <section class="panel" id="cvePanel" aria-label="CVE 独立统计">
     <h2>CVE · 官方修复关联</h2>
@@ -113,6 +114,7 @@ dialog{padding:0;border:1px solid var(--line);border-radius:12px;background:var(
     <div class="filters">
       <label for="search">全文搜索<input id="search" type="search" placeholder="标题、正文、发件人、commit ID、CVE"></label>
       <label for="statusFilter">信号<select id="statusFilter"><option value="">所有信号</option><option>Applied</option><option value="Reverted">Reverted · 已回退</option><option value="Mainline">主线已核实 · 排除已知回退</option><option value="Mail">补丁仅有接收邮件 · 主线未核实</option><option>Reviewed</option><option>Acked</option><option>Tested</option><option>Submitted</option><option>Needs attention</option></select></label>
+      <label for="cveFilter">CVE<select id="cveFilter"><option value="">所有核查状态</option><option value="confirmed">已确认关联</option><option value="retained">沿用上次确认</option><option value="pending_review">待核实</option><option value="error">复查失败</option><option value="unmatched">官方暂未匹配</option><option value="missing_commit">缺少修复 SHA</option></select></label>
       <label for="kindFilter">记录类型<select id="kindFilter"><option value="">所有类型</option><option value="patch">补丁</option><option value="cover">系列封面信</option><option value="discussion">讨论</option><option value="backport">独立回移通知</option></select></label>
       <label for="subsystemFilter">子系统<select id="subsystemFilter"><option value="">所有子系统</option></select></label>
       <label for="dateFrom">最近活动自<input id="dateFrom" type="date"></label><label for="dateTo">至<input id="dateTo" type="date"></label>
@@ -179,7 +181,7 @@ function initializeWorkspace(){
     panel.innerHTML='<h2 class="view-heading" tabindex="-1" id="heading-'+name+'">'+title+'</h2><p class="view-description">'+description+'</p>';
     main.insertBefore(panel,$('updateFootnote'));panels[name]=panel;
   }
-  for(const node of [document.querySelector('main > .sync-grid'),document.querySelector('.summary'),$('topicLegend'),$('calibrationNotice'),$('seriesNotice'),$('cvePanel'),document.querySelector('.charts')])panels.overview.append(node);
+  for(const node of [document.querySelector('main > .sync-grid'),document.querySelector('.summary'),$('topicLegend'),$('calibrationNotice'),$('mainlineSync'),$('seriesNotice'),$('cvePanel'),document.querySelector('.charts')])panels.overview.append(node);
   panels.mailbox.append($('monitorPanel'));
   panels.archive.append($('focusTabs').closest('section'),document.querySelector('main > .footnote'));
   const mailboxButton=document.querySelector('[data-view="mailbox"]');mailboxButton.hidden=!monitorMode;
@@ -214,7 +216,7 @@ function initializeWorkspace(){
 const cvList=r=>[...new Set([...(r.cves_in_mail||[]),...confirmedMatches(r).map(x=>x.id),...(r.cve_query?.candidates||[]).map(x=>x.id)])];
 const idOf=m=>m.message_id||m.link||[m.sender,m.date,m.subject].join('|');
 const dateOf=m=>m.date_iso?new Date(m.date_iso).toLocaleString('zh-CN',{hour12:false}):m.date||'日期未知';
-const timeText=t=>t?new Date(t).toLocaleString('zh-CN',{hour12:false}):'暂无记录';
+const timeText=t=>t?new Date(t).toLocaleString('zh-CN',{hourCycle:'h23',timeZone:'Asia/Shanghai'}):'暂无记录';
 const kindNames={patch:'补丁',cover:'系列封面信',discussion:'讨论',backport:'独立回移通知'};
 const eventNames={submitted:'投递',backport_submitted:'回移已投递',applied:'历史接收邮件',mainline_verified:'主线历史已核实',mainline_revert:'回退提交已核实',reverted:'已回退',reviewed:'Reviewed-by',acked:'Acked-by',tested:'Tested-by',attention:'需确认'};
 const roleNames={introduced_by:'Fixes 指向的引入提交',upstream_fix:'邮件注明的上游修复',patch_commit:'接收邮件中的提交引用',backport_source:'回移来源提交',backport_commit:'回移提交引用',referenced_commit:'讨论中的未分类提交引用'};
@@ -256,6 +258,15 @@ function severityHtml(c){
 function confirmedMatches(record){
   return [...(record.cve_matches||[]), ...(record.cve_retained_matches||[])];
 }
+function cveFilterMatch(record, filter){
+  if(!filter)return true;
+  if(record.kind!=='patch'||!record.signals?.applied)return false;
+  if(filter==='retained')return !!record.cve_retained_matches?.length;
+  if(filter==='confirmed')return !!confirmedMatches(record).length;
+  if(filter==='pending_review')return record.cve_state===filter||!!record.cve_query?.pending_commits?.length||
+    (record.cve_query?.candidates||[]).some(c=>c.cvelist?.state!=='error');
+  return record.cve_state===filter;
+}
 function cveStatistics(items){
   const applied=items.filter(r=>r.kind==='patch'&&r.signals?.applied), byCve=new Map(), linked=new Set(), rechecked=new Set();
   const counts={confirmed:0,unmatched:0,missing_commit:0,pending_review:0,error:0,unqueried:0};
@@ -274,11 +285,18 @@ function cveStatistics(items){
 function renderCveStatistics(){
   const s=cveStatistics(records);
   const confirmationNote=s.retainedCount?'本次确认 '+(s.byCve.size-s.retainedCount)+' · 沿用上次确认 '+s.retainedCount:'按 CVE 编号去重';
-  const cards=[['已确认 CVE',s.byCve.size,confirmationNote],['关联补丁',s.linked.size,'已确认的 Applied 子补丁'],['官方暂未匹配',s.counts.unmatched,'不代表没有 CVE'],['缺少修复提交',s.counts.missing_commit,'尚无法精确查询'],['待核实 / 查询失败',s.counts.pending_review+s.counts.error,'待核实 '+s.counts.pending_review+' · 失败 '+s.counts.error]];
-  $('cveStats').innerHTML=cards.map(([label,count,note])=>'<div class="stat"><span>'+esc(label)+'</span><strong>'+count+'</strong><div class="sub">'+esc(note)+'</div></div>').join('');
+  const cards=[
+    ['confirmed','已确认 CVE',s.byCve.size,confirmationNote],
+    ['retained','沿用上次确认',s.applied.filter(r=>cveFilterMatch(r,'retained')).length,'补丁'],
+    ['pending_review','待核实',s.applied.filter(r=>cveFilterMatch(r,'pending_review')).length,'补丁'],
+    ['error','本次复查失败',s.counts.error,'补丁 · 可与已有确认重合'],
+    ['unmatched','官方暂未匹配',s.counts.unmatched,'补丁 · 不代表没有 CVE'],
+    ['missing_commit','缺少修复提交',s.counts.missing_commit,'补丁'],
+  ];
+  $('cveStats').innerHTML=cards.map(([filter,label,count,note])=>'<div class="stat"><button data-cve-filter="'+filter+'"><span>'+esc(label)+'</span><strong>'+count+'</strong><div class="sub">'+esc(note)+'</div></button></div>').join('');
   $('cveStatsScope').textContent='覆盖 '+s.applied.length+' 个 Applied 子补丁，未查询 '+s.counts.unqueried+' 个。CVE 和补丁均去重。复查请求失败时沿用已有确认，详情显示证据和确认时间。';
-  const times=[...new Set(s.applied.map(r=>r.cve_query?.at).filter(Boolean))].sort();
-  $('cveStatsTime').textContent=times.length?'最近一次核查 '+timeText(times.at(-1))+(times.length>1?'（各项核查时间见详情）':''):'尚无官方核查记录。';
+  const check=data.cve_check_status||{};
+  $('cveStatsTime').textContent='最近尝试 '+timeText(check.attempted_at)+' · 最近完整核查 '+timeText(check.completed_at)+'（北京时间）';
   const ids=[...s.byCve.keys()].sort((a,b)=>b.localeCompare(a,undefined,{numeric:true}));
   const ratings=new Map(ids.map(id=>{
     const patches=[...s.byCve.get(id).values()];
@@ -307,6 +325,10 @@ $('topicLegend').textContent='归档范围：'+Object.entries(kindNames).map(([k
   const accepted=data.applied_submissions||{};
   $('appliedDetail').textContent='独立补丁 '+(accepted.standalone||0)+' · 系列 '+(accepted.series||0)+' · Applied 子补丁 '+(audit.applied_patch_topics||0)+'（含 '+(accepted.partial_series||0)+' 组部分接收 / 待核实）';
   $('calibrationNotice').textContent='同一系列的封面、子补丁和历史版本合计最多计 1 个 Applied；部分子补丁已接收也计 1 个，并保留进度，未表示整组全部接收。主线历史已核实 '+(audit.mainline_history_commits??audit.mainline_history_topics??0)+' 个提交，当前有效 '+(audit.mainline_active_commits??audit.mainline_topics??0)+' 个；另有 '+(audit.reverted_topics||0)+' 个 Reverted 主题。核对于 '+timeText(audit.verified_at)+(audit.reverts_verified_at?'；已收集的回退证据核对于 '+timeText(audit.reverts_verified_at):'')+'。';
+  const mainlineCheck=data.mainline_check||{};
+  const mainlineStatus={error:'失败，沿用上次核查',partial:'已验证最新 HEAD，提交历史仍待补全',success:'成功'};
+  $('mainlineSync').textContent='主线刷新 '+(mainlineStatus[mainlineCheck.status]||'暂无自动检查记录')+
+    (mainlineCheck.attempted_at?' · '+timeText(mainlineCheck.attempted_at):'')+(audit.head_sha?' · HEAD '+audit.head_sha.slice(0,12):'');
   $('seriesNotice').textContent='已关联 '+series.length+' 组 patch series，其中 '+(data.series_counts?.mainline||0)+' 组的最新成员均已核实进入主线。展开可查看封面、子补丁接收进度和版本组成；切换展示方式不会改变 Applied 去重总数。';
   $('source').textContent=data.source?'最近归档：'+data.source:'尚未导入归档';renderSync();
   const max=Math.max(1,...Object.values(counts));
@@ -412,7 +434,8 @@ function renderRows(){
   $('markAllRead').disabled=!records.some(r=>unreadCount(r)>0);
   const q=$('search').value.trim().toLowerCase(), status=$('statusFilter').value;
   const changed=new Map((data.last_changes?.items||[]).map(c=>[c.record_id,c]));
-  const matches=records.filter(r=>signalMatch(r,status)&&(!q||searchIndex.get(r.id)?.includes(q))&&(!$('kindFilter').value||r.kind===$('kindFilter').value)&&(!$('subsystemFilter').value||r.subsystem===$('subsystemFilter').value)&&(!$('dateFrom').value||r.last_date>=$('dateFrom').value)&&(!$('dateTo').value||r.last_date<=$('dateTo').value)&&(focusView==='all'||focusView==='changes'&&changed.has(r.id)||focusView==='unread'&&unreadCount(r)>0||focusView==='attention'&&r.has_attention||focusView==='waiting'&&waiting(r)));
+  const cve=$('cveFilter').value;
+  const matches=records.filter(r=>cveFilterMatch(r,cve)&&signalMatch(r,status)&&(!q||searchIndex.get(r.id)?.includes(q))&&(!$('kindFilter').value||r.kind===$('kindFilter').value)&&(!$('subsystemFilter').value||r.subsystem===$('subsystemFilter').value)&&(!$('dateFrom').value||r.last_date>=$('dateFrom').value)&&(!$('dateTo').value||r.last_date<=$('dateTo').value)&&(focusView==='all'||focusView==='changes'&&changed.has(r.id)||focusView==='unread'&&unreadCount(r)>0||focusView==='attention'&&r.has_attention||focusView==='waiting'&&waiting(r)));
   const matched=new Set(matches.map(r=>r.id)), grouped=$('grouping').value!=='flat';
   const groups=grouped?series.filter(s=>s.record_ids.some(id=>matched.has(id))):[];
   const singles=$('grouping').value==='onlySeries'?[]:matches.filter(r=>!grouped||!r.series_ids?.length);
@@ -426,7 +449,7 @@ function renderRows(){
   $('pageCount').textContent=page+' / '+pages+' 页';$('prevPage').disabled=page===1;$('nextPage').disabled=page===pages;
   document.querySelectorAll('#focusTabs [data-focus]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.focus===focusView)));
   $('changesNotice').textContent=focusView==='changes'?(data.last_changes?.at?'最近一次内容变化：'+timeText(data.last_changes.at)+'。重复导入不会清空这份记录。':'当前快照作为跟踪起点，下次导入后展示新增回复和状态变化。'):focusView==='unread'?'未读仅指当前浏览器尚未打开的外部回复；首次使用会把已有回复显示为未读。':focusView==='waiting'?'按最新版本的投递日期计算等待时间；没有回复不等于被拒绝。':'点击状态依据可直接阅读对应邮件。';
-  const filtered=!!(q||status||$('kindFilter').value||$('subsystemFilter').value||$('dateFrom').value||$('dateTo').value||focusView!=='all');
+  const filtered=!!(q||status||cve||$('kindFilter').value||$('subsystemFilter').value||$('dateFrom').value||$('dateTo').value||focusView!=='all');
   $('rows').innerHTML=items.length?items.slice((page-1)*pageSize,page*pageSize).map(item=>item.series?seriesRow(item.series,matched,filtered,q,changed):recordRow(item.record,q,changed)).join(''):'<tr><td colspan="4" class="empty">没有匹配的主题</td></tr>';
 }
 function seriesState(s){return {mainline:'全部子补丁已入主线',applied:'全部子补丁已接收',reverted:'全部子补丁已回退',partial:s.counts.applied?'部分接收 / 其余待核实':'部分子补丁已回退',attention:'有子补丁需要处理',pending:'子补丁待确认'}[s.state]||'待确认';}
@@ -487,6 +510,7 @@ function cveContext(r){
     (q.state==='unmatched'?'<p class="legend">本轮官方记录暂未匹配。</p>':'')+
     ((q.errors||[]).length?'<p class="attention-note">本次核查失败：'+esc(q.errors.join('；'))+'</p>':'')+
     (q.commits?.length?'<p class="legend">本轮查询提交：'+q.commits.map(esc).join('、')+'</p>':'')+
+    (q.pending_commits?.length?'<p class="attention-note">新增待查 SHA · '+q.pending_commits.map(esc).join('、')+'</p>':'')+
     (r.maintainer_commits||[]).map(c=>'<p class="legend">维护者树已核实：'+safeLink(c.source,c.sha)+' · '+esc(c.branch)+'；不表示已进入主线。</p>').join('')+
     ((r.osv_candidates||[]).length?'<details><summary>OSV 版本受影响信息 · 不计入补丁 CVE 关联</summary><p class="legend">查询于 '+esc(timeText(r.osv_query?.at))+'。这是整个源码版本的受影响情况，不是本补丁的修复归属。</p>'+r.osv_candidates.map(c=>'<p>'+safeLink(c.source,c.id)+' · '+esc(c.summary||'')+'</p>').join('')+'</details>':'');
 }
@@ -621,10 +645,11 @@ $('parentMail').addEventListener('click',()=>{openReader($('parentMail').dataset
 $('downloadMail').addEventListener('click',()=>{const m=visibleMessages.find(x=>idOf(x)===selectedId);if(m)saveBlob('Subject: '+m.subject+'\nFrom: '+m.sender+'\nDate: '+dateOf(m)+'\nMessage-ID: '+(m.message_id||'')+'\n\n'+(m.body||''),'patch-mail.txt');});
 function resetPage(){page=1;renderRows();}
 let searchTimer;$('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(resetPage,120);});
-for(const id of ['statusFilter','kindFilter','subsystemFilter','dateFrom','dateTo','sortFilter','grouping'])$(id).addEventListener('change',resetPage);
+for(const id of ['statusFilter','cveFilter','kindFilter','subsystemFilter','dateFrom','dateTo','sortFilter','grouping'])$(id).addEventListener('change',resetPage);
 $('expandSeries').addEventListener('click',()=>{series.forEach(s=>expandedSeries.set(s.id,true));renderRows();});
 $('collapseSeries').addEventListener('click',()=>{series.forEach(s=>expandedSeries.set(s.id,false));renderRows();});
-function resetFilters(){for(const id of ['search','statusFilter','kindFilter','subsystemFilter','dateFrom','dateTo'])$(id).value='';$('sortFilter').value='newest';$('grouping').value='series';focusView='all';}
+function resetFilters(){for(const id of ['search','statusFilter','cveFilter','kindFilter','subsystemFilter','dateFrom','dateTo'])$(id).value='';$('sortFilter').value='newest';$('grouping').value='series';focusView='all';}
+$('cveStats').addEventListener('click',e=>{const card=e.target.closest('[data-cve-filter]');if(!card)return;resetFilters();$('cveFilter').value=card.dataset.cveFilter;$('grouping').value='flat';resetPage();window.showWorkspaceView('archive');});
 $('resetFilters').addEventListener('click',()=>{resetFilters();expandedSeries.clear();resetPage();});
 document.addEventListener('click',e=>{const f=e.target.closest('[data-focus]'),s=e.target.closest('[data-signal],[data-status]'),k=e.target.closest('[data-kind]');if(f){resetFilters();focusView=f.dataset.focus;resetPage();}else if(s){resetFilters();$('statusFilter').value=s.dataset.signal||s.dataset.status;resetPage();}else if(k){resetFilters();$('kindFilter').value=k.dataset.kind;resetPage();}if(f||s||k)window.showWorkspaceView('archive');});
 $('prevPage').addEventListener('click',()=>{page--;renderRows();});$('nextPage').addEventListener('click',()=>{page++;renderRows();});

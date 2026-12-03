@@ -150,6 +150,16 @@ GitHub 完成部署后，地址通常为 `https://你的用户名.github.io/linu
 
 ## 日常更新：沿用本地工作台
 
+每日任务在北京时间 09:00 运行。仓库目录下的 `python -X utf8 lore_sync.py`
+通过 Lore 的 **full threads** 表单下载最近收到的讨论，保留三天重叠，再调用本机工作台导入。
+需要全量搜索时加 `--full`。手动下载的新文件可用 `--archive <路径>` 导入。
+本机工作台启动器直接使用仓库里的代码和模板。
+
+`python -X utf8 refresh_mainline.py` 从本地 Git 缓存增量核查主线接收及明确的回退提交。
+缓存仍缺历史时页面显示核查范围，后续运行继续补齐。
+发布默认只提交生成的网页和检查状态。主线证据有更新时可显式加入
+`--include applied_verifications.json`。
+
 1. 在 Lore 搜索结果页下载 **full threads** 的 `.mbox.gz`。
 2. 在原来的本地工作台导入归档，等待“导入完成”。
 3. 双击本目录的 **发布网站.cmd**。
@@ -191,7 +201,7 @@ CVE 线索需要单独核对，不能据此认定某个 patch 获得了 CVE。
 # 每日 Applied CVE 检查
 
 运行 `python -X utf8 cve_checks.py` 立即查询；定时任务运行
-`python -X utf8 cve_checks.py --if-due`，按本地日历日期每天最多尝试一次；失败会在次日重试。
+`python -X utf8 cve_checks.py --if-due`，按北京时间每天最多尝试一次；失败会在次日重试。
 只查询 Applied 的 patch 子项（封面不查询，series 统计仍合并），只使用完整修复提交，排除 Fixes 引入提交。
 结果保存于 `applied_cve_checks.json`，网页导入新 mbox 后按当前状态和 commit 匹配复用。
 缺失 commit 和请求失败单独显示；请求失败下次定时运行会重试，保留上次成功证据。

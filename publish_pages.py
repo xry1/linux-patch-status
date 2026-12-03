@@ -21,7 +21,8 @@ FILES = [
     "配置邮箱提醒.cmd", "启动邮箱监测.cmd",
     "生成网站.cmd", "发布网站.cmd", "docs/index.html", "docs/update.html", "docs/.nojekyll", "docs/sync-status.json",
 ]
-LOCAL_ONLY_DATA = {"applied_cve_checks.json", "maintainer_commits.json"}
+GENERATED = {"docs/index.html", "docs/sync-status.json"}
+PUBLIC_FILES = set(FILES) | {"lore_sync.py", "refresh_mainline.py", "run_morning.py"}
 
 
 def git(*args, check=True):
@@ -39,7 +40,7 @@ def github_repository(value):
     return f"{match[1]}/{match[2]}"
 
 
-def publish(repository=None):
+def publish(repository=None, include=()):
     if not (ROOT / ".git").exists():
         git("init", "--initial-branch=main")
     if git("symbolic-ref", "--short", "HEAD").stdout.strip() != "main":
@@ -58,17 +59,22 @@ def publish(repository=None):
     for setting in ("user.name", "user.email"):
         if not git("config", "--get", setting, check=False).stdout.strip():
             raise RuntimeError(f"Configure your commit identity in this folder: git config {setting} YOUR_VALUE")
-    staged = git("-c", "core.quotepath=false", "diff", "--cached", "--name-status").stdout.splitlines()
-    unexpected = []
-    for line in staged:
-        fields = line.split("\t")
-        status, paths = fields[0], fields[1:]
-        if status == "D" and len(paths) == 1 and paths[0] in LOCAL_ONLY_DATA:
-            continue
-        unexpected.extend(path for path in paths if path not in FILES)
-    if unexpected:
-        raise RuntimeError("Other files are staged. Commit or unstage those files before publishing this dashboard.")
-    git("add", "--", *FILES)
+    paths = GENERATED | set(include)
+    if not paths <= PUBLIC_FILES:
+        raise ValueError("The requested publish paths must be explicit public dashboard files.")
+    if git("diff", "--cached", "--name-only").stdout.strip():
+        raise RuntimeError("The Git index has staged changes. Resolve them before publishing this dashboard.")
+    remote = git("ls-remote", "origin", "refs/heads/main").stdout.split()
+    if remote:
+        upstream = remote[0]
+        if git("merge-base", "--is-ancestor", upstream, "HEAD", check=False).returncode:
+            raise RuntimeError("Remote main changed or is unavailable locally. Inspect it before publishing.")
+        for commit in git("rev-list", upstream + "..HEAD").stdout.splitlines():
+            subject = git("show", "-s", "--format=%s", commit).stdout.strip()
+            changed = set(git("diff-tree", "--no-commit-id", "--name-only", "-r", commit).stdout.splitlines())
+            if subject != "Update Linux patch status website" or not changed or not changed <= GENERATED:
+                raise RuntimeError("Local main has unpublished changes outside the generated site. Inspect them before pushing.")
+    git("add", "--", *sorted(paths))
     changes = git("diff", "--cached", "--quiet", check=False)
     if changes.returncode == 1:
         git("commit", "-m", "Update Linux patch status website")
@@ -91,12 +97,20 @@ def main():
     source.add_argument("--archive", type=Path)
     parser.add_argument('--sync-error', help='Publish a failed check result without changing archived mail')
     parser.add_argument("--repository", help="Existing GitHub repository: OWNER/REPO")
+    parser.add_argument("--include", action="append", default=[], metavar="PATH",
+                        help="Also publish this explicitly selected public source file")
     args = parser.parse_args()
     try:
         if args.repository:
             github_repository(args.repository)
+        if git("diff", "--cached", "--name-only").stdout.strip():
+            raise RuntimeError("The Git index has staged changes. Resolve them before building or publishing.")
+        if git("status", "--porcelain", "--", *sorted(GENERATED)).stdout.strip():
+            raise RuntimeError("Generated site files have local edits. Inspect them before rebuilding.")
+        if not set(args.include) <= PUBLIC_FILES:
+            raise ValueError("The requested publish paths must be explicit public dashboard files.")
         build(args.report, args.archive, args.sync_error)
-        publish(args.repository)
+        publish(args.repository, args.include)
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"Publish failed: {exc}", file=sys.stderr)
         return 1

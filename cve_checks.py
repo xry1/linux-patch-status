@@ -228,19 +228,47 @@ def overlay(records, snapshot=None):
         entry = snapshot.get('records', {}).get(r['id'])
         if r['id'] not in selected:
             continue
-        if not entry or entry['commits'] != selected[r['id']]:
+        if not entry:
             r['osv_query'] = {}
             r['osv_candidates'] = []
             continue
         if snapshot.get('schema') == 1:
+            if entry['commits'] != selected[r['id']]:
+                r['osv_query'] = {}
+                r['osv_candidates'] = []
+                continue
             r['osv_query'] = {k: v for k, v in entry.items() if k != 'candidates'}
             r['osv_candidates'] = entry['candidates']
             continue
+        shas = set(selected[r['id']])
+        checked = shas.intersection(entry['commits'])
+        if not shas and entry['commits']:
+            r['cve_state'] = 'missing_commit'
+            r['osv_query'] = {}
+            r['osv_candidates'] = []
+            continue
+        if shas and not checked:
+            r['cve_query']['pending_commits'] = sorted(shas)
+            r['osv_query'] = {}
+            r['osv_candidates'] = []
+            continue
+        pending = sorted(shas.difference(entry['commits']))
         r['cve_query'] = {**entry, 'official_source': snapshot.get('official_source', {}),
                           'source_error': snapshot.get('source_error', '')}
-        r['cve_matches'] = entry.get('matches', [])
-        r['cve_retained_matches'] = retained_confirmations(entry, bool(snapshot.get('source_error')))
+        r['cve_query']['commits'] = sorted(checked)
+        r['cve_query']['pending_commits'] = pending
+        for key in ('matches', 'retained_matches', 'candidates', 'removed_matches'):
+            r['cve_query'][key] = [m for m in entry.get(key, []) if m['commit'] in shas]
+        r['cve_matches'] = r['cve_query']['matches']
+        r['cve_retained_matches'] = [m for m in retained_confirmations(entry, bool(snapshot.get('source_error')))
+                                    if m['commit'] in shas]
+        r['cve_query']['retained_matches'] = r['cve_retained_matches']
+        r['cve_query'].pop('previous_check', None)
         r['cve_state'] = entry['state']
+        if r['cve_state'] == 'confirmed' and not r['cve_matches']:
+            r['cve_state'] = 'unmatched'
+        if pending and r['cve_state'] != 'error':
+            r['cve_state'] = 'pending_review'
         if entry['state'] == 'unmatched' and r.get('cves_in_mail'):
             r['cve_state'] = 'pending_review'
         r['osv_query'] = entry.get('osv_query', {})
@@ -259,6 +287,7 @@ def decorate(payload):
     payload['cve_candidate_records'] = sum(r.get('cve_state') == 'pending_review' for r in payload['records'])
     if set(targets(payload['records'])) & set(snapshot.get('records', {})):
         payload['revision'] = payload.get('revision', '').split(':cve:')[0] + ':cve:' + snapshot.get('attempted_at', '') + ':' + snapshot.get('severity_checked_at', '')
+    payload['cve_check_status'] = {key: snapshot.get(key) for key in ('attempted_at', 'completed_at')}
     return payload
 
 

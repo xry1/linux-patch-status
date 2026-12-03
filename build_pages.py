@@ -4,6 +4,7 @@
 import argparse
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import cve_checks
@@ -11,6 +12,15 @@ import patch_status_dashboard as dashboard
 
 ROOT = Path(__file__).resolve().parent
 SITE = ROOT / "docs" / "index.html"
+
+
+def timestamp(value):
+    if not value:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.astimezone()
+    return parsed.astimezone(timezone.utc)
 
 
 def build(report=None, archive=None, sync_error=None):
@@ -46,19 +56,18 @@ def build(report=None, archive=None, sync_error=None):
     payload = cve_checks.decorate(payload)
     payload["hosting_mode"] = "pages"
     payload["hosting_repository"] = "xry1/linux-patch-status"
-    dashboard.save_report(SITE, payload)
     sync = {k: check_payload.get(k, '') for k in ('last_checked_at', 'content_updated_at', 'check_result', 'source')}
     status_file = SITE.with_name('sync-status.json')
     if archive is None and status_file.exists() and not sync_error:
         # An evidence-only rebuild is not a new successful Lore check.
         prior_sync = json.loads(status_file.read_text(encoding='utf-8'))
-        if (prior_sync.get('check_result') == 'error'
-                and prior_sync.get('last_checked_at', '') >= sync.get('last_checked_at', '')):
+        if timestamp(prior_sync.get('last_checked_at')) >= timestamp(sync.get('last_checked_at')):
             sync = prior_sync
     sync['report_revision'] = payload.get('revision', '')
     if sync_error:
         sync.update(check_result='error', error=sync_error,
                     last_checked_at=dashboard.datetime.now().astimezone().isoformat(timespec='seconds'))
+    dashboard.save_report(SITE, payload)
     temporary = status_file.with_suffix('.json.tmp')
     temporary.write_text(json.dumps(sync, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     temporary.replace(status_file)

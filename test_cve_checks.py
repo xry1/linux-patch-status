@@ -103,6 +103,18 @@ class Checks(unittest.TestCase):
         self.assertFalse(corrected['retained_matches'])
         self.assertEqual(corrected['removed_matches'], [retained])
 
+    def test_new_backport_does_not_hide_existing_fix(self):
+        r = record()
+        sha, backport = 'a' * 40, 'd' * 40
+        match = {'id': 'CVE-2026-12345', 'commit': sha}
+        snapshot = {'schema': 2, 'records': {'a': {'commits': [sha], 'state': 'confirmed',
+                                                   'matches': [match]}}}
+        r['commit_refs'].append({'sha': backport, 'role': 'backport_commit'})
+        c.overlay([r], snapshot)
+        self.assertEqual(r['cve_matches'], [match])
+        self.assertEqual(r['cve_query']['pending_commits'], [backport])
+        self.assertEqual(r['cve_state'], 'pending_review')
+
 
 if __name__ == '__main__':
     unittest.main()

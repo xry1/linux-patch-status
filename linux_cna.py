@@ -22,12 +22,12 @@ SHA = re.compile(r'[0-9a-f]{40}')
 CVE = re.compile(r'CVE-\d{4}-\d{4,}')
 
 
-def atomic_json(path, value):
+def atomic_json(path, value, *, indent=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, suffix='.tmp')
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            json.dump(value, f, ensure_ascii=False)
+            json.dump(value, f, ensure_ascii=False, indent=indent)
             f.write('\n')
         os.replace(tmp, path)
     finally:

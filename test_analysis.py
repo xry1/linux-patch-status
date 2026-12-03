@@ -324,6 +324,7 @@ class AnalysisTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             source, site = Path(root) / 'local.html', Path(root) / 'docs/index.html'
             initial = dashboard.build_payload('one', [record([self.original])], 1)
+            initial['last_checked_at'] = '2026-09-14T18:10:00+09:00'
             dashboard.save_report(source, initial)
             with patch.object(build_pages, 'SITE', site):
                 build_pages.build(report=source)

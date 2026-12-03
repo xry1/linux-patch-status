@@ -15,6 +15,7 @@ import tempfile
 import threading
 import urllib.error
 import urllib.request
+import uuid
 import webbrowser
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
@@ -170,7 +171,8 @@ def upgrade_payload(payload):
         'mainline': sum(s['state'] == 'mainline' for s in payload['series']),
         'grouped_topics': sum(bool(r['series_ids']) for r in payload['records'])}
     payload['schema_version'] = 3
-    payload['cve_confirmed_records'] = sum(bool(r.get('cve_matches')) for r in payload['records'])
+    payload['cve_confirmed_records'] = sum(bool(r.get('cve_matches') or r.get('cve_retained_matches'))
+                                           for r in payload['records'])
     payload['cve_candidate_records'] = sum(r.get('cve_state') == 'pending_review' for r in payload['records'])
     payload['status_counts'] = dict(Counter(r['status'] for r in payload['records']))
     payload['kind_counts'] = dict(Counter(r['kind'] for r in payload['records']))
@@ -196,8 +198,13 @@ def upgrade_payload(payload):
         'authored_commits': sum(c['attribution'] == 'author' for c in commits.values()),
         'signed_off_only_commits': sum(c['attribution'] == 'signed_off' for c in commits.values()),
     }
+    mainline_status = Path(__file__).resolve().parent / 'local' / 'mainline-status.json'
+    try:
+        payload['mainline_check'] = json.loads(mainline_status.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        payload.setdefault('mainline_check', {})
     if verification.get('checked_at'):
-        fingerprint = hashlib.sha256(json.dumps(payload['applied_audit'], sort_keys=True).encode()).hexdigest()[:16]
+        fingerprint = hashlib.sha256(json.dumps([payload['applied_audit'], payload['mainline_check']], sort_keys=True).encode()).hexdigest()[:16]
         base = payload.get('revision', '').split(':cve:')[0].split(':mainline:')[0]
         payload['revision'] = base + ':mainline:' + fingerprint
     payload['attention_count'] = sum(r['has_attention'] for r in payload['records'])
@@ -469,6 +476,13 @@ class DashboardState:
         self.project_id = hashlib.sha256(str(output.resolve()).casefold().encode("utf-8")).hexdigest()
         self.lock = threading.Lock()
         self.job = {"state": "idle", "message": ""}
+        self.evidence_version = self.mainline_version()
+
+    @staticmethod
+    def mainline_version():
+        root = Path(__file__).resolve().parent
+        paths = [root / 'applied_verifications.json', root / 'local' / 'mainline-status.json']
+        return tuple(path.stat().st_mtime_ns if path.exists() else None for path in paths)
 
     def set_job(self, **values):
         with self.lock:
@@ -485,7 +499,7 @@ class DashboardState:
             save_report(self.output, payload)
             with self.lock:
                 self.payload = payload
-                self.job = {"state": "complete", "message": "导入完成，邮件和报告已保存。"}
+                self.job.update(state="complete", message="导入完成，邮件和报告已保存。")
         except Exception as exc:
             self.set_job(state="error", message=f"导入失败：{exc}。原报告已保留。")
         finally:
@@ -554,6 +568,14 @@ def make_server(state, port):
                 except (OSError, ValueError):
                     return self.reply(503, {'error': '本地报告或投递提醒暂不可读，原文件已保留。'})
             with state.lock:
+                evidence_version = state.mainline_version()
+                if (state.payload and state.evidence_version != evidence_version
+                        and state.job['state'] not in ('uploading', 'processing')):
+                    try:
+                        state.payload = upgrade_payload(state.payload)
+                        state.evidence_version = evidence_version
+                    except (OSError, ValueError):
+                        pass
                 payload = state.payload
                 job = dict(state.job)
             if payload:
@@ -567,7 +589,8 @@ def make_server(state, port):
                 return self.reply(200, payload or {"records": [], "revision": "empty"})
             if route == "/api/status":
                 return self.reply(200, {"job": job, "revision": (payload or {}).get("revision", "empty"),
-                                        "application": "linux-patch-status", "project_id": state.project_id})
+                                        "application": "linux-patch-status", "project_id": state.project_id,
+                                        "import_api": 1})
             self.reply(404, {"error": "Not found"})
 
         def do_POST(self):
@@ -625,7 +648,8 @@ def make_server(state, port):
             with state.lock:
                 if state.job["state"] in {"uploading", "processing"}:
                     return self.reply(409, {"error": "已有归档正在处理，请稍候。"})
-                state.job = {"state": "uploading", "message": "正在接收归档…"}
+                job_id = uuid.uuid4().hex
+                state.job = {"id": job_id, "state": "uploading", "message": "正在接收归档…"}
             filename = Path(unquote(self.headers.get("X-Archive-Name", "import.mbox.gz"))).name
             fd, name = tempfile.mkstemp(prefix="patch-import-", suffix=".mbox")
             source = Path(name)
@@ -641,7 +665,7 @@ def make_server(state, port):
                         remaining -= len(chunk)
                 state.set_job(state="processing", message="正在解析归档…")
                 threading.Thread(target=state.import_archive, args=(source, filename), daemon=True).start()
-                self.reply(202, {"message": "归档已收到，正在分析。"})
+                self.reply(202, {"job_id": job_id, "message": "归档已收到，正在分析。"})
             except Exception as exc:
                 source.unlink(missing_ok=True)
                 state.set_job(state="error", message=str(exc))
