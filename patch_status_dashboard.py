@@ -24,7 +24,7 @@ from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
-from patch_analysis import analyze, clean_title, commit_references, regroup, submission, suggestion_credits
+from patch_analysis import analyze, clean_title, commit_references, patch_credits, regroup, submission
 from applied_evidence import apply_verifications, load_verifications
 from patch_series import applied_submissions, build_series
 import revision_reminders
@@ -133,11 +133,12 @@ def enrich_records(records, author_email=DEFAULT_EMAIL):
     records = regroup(records)
     for record in records:
         record.update(analyze(record['messages'], author_email))
+        record.pop('suggestion_only', None)
     apply_verifications(records, load_verifications(), author_email)
     for record in records:
         items = record['messages']
         if record['mainline_commits']:
-            record['suggestion_only'] = False
+            record['credit_only'] = False
         dates = [m.get('date_iso') or m.get('date', '') for m in items]
         dates = [d[:10] for d in dates if re.match(r'\d{4}-\d{2}-\d{2}', d)]
         record['first_date'] = min(dates, default='')
@@ -299,7 +300,7 @@ def parse_archive(source, author_email, previous_records=None, progress=None):
                                    unquoted_text(body))
                 signal = author_email.casefold() in sender.casefold() or bool(direct)
                 if (signal and ("patch" in subject.casefold() or submission(item) or key in known_groups)
-                        or suggestion_credits(item, author_email)):
+                        or patch_credits(item, author_email)):
                     known_groups.setdefault(key, clean_subject(subject))
         finally:
             archive.close()

@@ -40,15 +40,17 @@ class AnalysisTests(unittest.TestCase):
         self.assertTrue(result['signals']['reviewed'])
         self.assertFalse(result['signals']['mainline'])
 
-    def test_archive_counts_accepted_suggestion_credit_without_personal_todos(self):
+    def test_archive_counts_accepted_credits_without_personal_todos(self):
         tag = 'Suggested-by: Runyu Xiao <RUNYU.XIAO@SEU.EDU.CN>'
+        report = tag.replace('Suggested-by', 'Reported-by')
         diff = '\n---\ndiff --git a/example.c b/example.c\n'
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'public.mbox'
             with closing(mailbox.mbox(path)) as archive:
                 for mid, subject, body in (
-                    ('credit', '[PATCH net v1] net: suggestion', tag + diff),
+                    ('credit', '[PATCH net v1] net: suggestion', tag + '\n' + report + diff),
                     ('accepted', 'Re: [PATCH net v1] net: suggestion', 'Applied, thanks.'),
+                    ('report', '[PATCH] net: report', report + diff),
                     ('quote', '[PATCH] net: quoted credit', '> ' + tag + diff),
                     ('other', '[PATCH] net: other address', tag.replace('@', '+other@') + diff),
                     ('after-diff', '[PATCH] net: diff text', diff + tag),
@@ -59,14 +61,20 @@ class AnalysisTests(unittest.TestCase):
                                 f'Subject: {subject}\n\n{body}')
             records, _ = dashboard.parse_archive(path, dashboard.DEFAULT_EMAIL)
 
-        self.assertEqual([r['title'] for r in records], ['net: suggestion'])
-        entry = records[0]
-        self.assertTrue(entry['suggestion_only'])
+        by_title = {r['title']: r for r in records}
+        self.assertEqual(set(by_title), {'net: suggestion', 'net: report'})
+        reported = by_title['net: report']
+        self.assertEqual(reported['status'], 'Reported-by')
+        self.assertTrue(reported['signals']['reported_by'])
+        self.assertFalse(reported['signals']['applied'])
+        entry = by_title['net: suggestion']
+        self.assertTrue(entry['credit_only'])
         self.assertTrue(entry['signals']['suggested_by'])
         self.assertTrue(entry['signals']['applied'])
         self.assertEqual(entry['acceptance_basis'], 'mail_confirmation')
         self.assertEqual(dashboard.applied_submissions(records, [])['total'], 1)
         self.assertIn(('suggested_by', 'credit'), [(e['kind'], e['message_id']) for e in entry['events']])
+        self.assertIn(('reported_by', 'credit'), [(e['kind'], e['message_id']) for e in entry['events']])
         self.assertIn(('applied', 'accepted'), [(e['kind'], e['message_id']) for e in entry['events']])
         self.assertEqual(topics({'records': records}), {})
 
