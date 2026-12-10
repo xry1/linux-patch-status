@@ -2,6 +2,7 @@
 import hashlib
 import re
 from collections import defaultdict
+from email.utils import parseaddr
 
 
 def plain(body):
@@ -28,6 +29,21 @@ def submission(message):
     subject = message.get('subject', '')
     return not re.match(r'^\s*(?:re|fwd?|failed)\s*:', subject, re.I) and bool(
         re.match(r'^\s*\[(?:[^\]]*patch[^\]]*|\d+/\d+|net(?:-next)?(?:,[^\]]*)?)\]', subject, re.I))
+
+
+def credit_lines(text, trailer, author_email):
+    address = re.escape(author_email)
+    return re.findall(rf'^{trailer}:[ \t]*[^\n<>]*<{address}>[ \t]*$', text, re.I | re.M)
+
+
+def suggestion_credits(message, author_email):
+    subject = message.get('subject', '')
+    body = message.get('body', '')
+    if (not submission(message) or re.search(r'\[[^\]]*\b0/\d+\b', subject)
+            or not re.search(r'^diff --git ', body, re.M)):
+        return []
+    text = re.split(r'^--[ \t]*$', plain(body), maxsplit=1, flags=re.M)[0]
+    return credit_lines(text, 'Suggested-by', author_email)
 
 
 def version(message):
@@ -119,6 +135,12 @@ def analyze(messages, author_email):
     ordered = sorted(messages, key=lambda m: (m.get('date_iso') or m.get('date', ''), m['message_id']))
     originals = [m for m in ordered if submission(m) and author_email.lower() in m.get('sender', '').lower()
                  and not scope_of(m, plain(m.get('body', ''))).startswith('stable:')]
+    credits = {m['message_id']: lines for m in ordered
+               if (lines := suggestion_credits(m, author_email))}
+    suggestion_only = bool(credits) and not any(
+        submission(m) and (parseaddr(m.get('sender', ''))[1].casefold() == author_email.casefold()
+                           or credit_lines(plain(m.get('body', '')), 'Signed-off-by', author_email))
+        for m in ordered)
     kind = 'patch'
     if originals and all(re.search(r'\[[^\]]*\b0/\d+\b', m['subject']) for m in originals):
         kind = 'cover'
@@ -156,6 +178,8 @@ def analyze(messages, author_email):
             add('submitted', m['subject'])
         elif submission(m) and scope.startswith('stable:'):
             add('backport_submitted', m['subject'])
+        for line in credits.get(m['message_id'], []):
+            add('suggested_by', line)
         # Review tags are explicit attribution, including tags carried in a new revision.
         for line in signal_text.splitlines():
             tag = re.match(r'^\s*(Reviewed|Acked|Tested)-by:\s*\S', line, re.I)
@@ -226,9 +250,14 @@ def analyze(messages, author_email):
         versions.append({'version': v, 'message_ids': [m['message_id'] for m in matching],
                          'submitted_at': next((m.get('date_iso', m.get('date', '')) for m in matching if m in originals), ''),
                          'latest': v == latest})
+    if suggestion_only:
+        status = 'Suggested-by'
+        pending.clear()
     return {'kind': kind, 'latest_version': latest, 'versions': versions, 'events': events,
-            'signals': {'applied': accepted, 'reviewed': reviewed, 'acked': acked, 'tested': tested,
-                        'mainline': states.get('mainline', {}).get('kind') == 'applied'},
+            'signals': {'applied': accepted and not suggestion_only, 'reviewed': reviewed,
+                        'acked': acked, 'tested': tested, 'suggested_by': bool(credits),
+                        'mainline': not suggestion_only and states.get('mainline', {}).get('kind') == 'applied'},
+            'suggestion_only': suggestion_only,
             'branch_states': list(states.values()), 'attention_items': list(pending.values()),
             'has_attention': bool(pending), 'status': status,
             'subsystem': clean_title(ordered[0]['subject']).split(':', 1)[0].lower()[:45],

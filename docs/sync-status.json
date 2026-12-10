@@ -1,7 +1,7 @@
 {
-  "last_checked_at": "2026-12-10T09:01:42+08:00",
-  "content_updated_at": "2026-12-08T09:07:26+08:00",
-  "check_result": "unchanged",
-  "source": "lore-full-threads-20261210T010139593163Z.mbox.gz",
-  "report_revision": "27a898cb17097569:mainline:31913b8e2e88a742:cve:2026-12-10T01:03:44+00:00:"
+  "last_checked_at": "2026-12-10T18:16:08+09:00",
+  "content_updated_at": "2026-12-10T18:16:08+09:00",
+  "check_result": "updated",
+  "source": "lore-20260828-xuanqiang-luo-thread.mbox.gz",
+  "report_revision": "a4356391c14473e8:mainline:31913b8e2e88a742:cve:2026-12-10T01:03:44+00:00:"
 }

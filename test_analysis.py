@@ -1,12 +1,15 @@
 import copy
 import json
+import mailbox
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
 import build_pages
 import patch_status_dashboard as dashboard
+from backlog_agent import topics
 from patch_analysis import analyze, commit_references
 from applied_evidence import apply_verifications
 
@@ -36,6 +39,34 @@ class AnalysisTests(unittest.TestCase):
         self.assertTrue(result['signals']['applied'])
         self.assertTrue(result['signals']['reviewed'])
         self.assertFalse(result['signals']['mainline'])
+
+    def test_archive_includes_suggestion_credit_without_personal_status(self):
+        tag = 'Suggested-by: Runyu Xiao <RUNYU.XIAO@SEU.EDU.CN>'
+        diff = '\n---\ndiff --git a/example.c b/example.c\n'
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'public.mbox'
+            with closing(mailbox.mbox(path)) as archive:
+                for mid, subject, body in (
+                    ('credit', '[PATCH net v1] net: suggestion', tag + diff),
+                    ('accepted', 'Re: [PATCH net v1] net: suggestion', 'Applied, thanks.'),
+                    ('quote', '[PATCH] net: quoted credit', '> ' + tag + diff),
+                    ('other', '[PATCH] net: other address', tag.replace('@', '+other@') + diff),
+                    ('after-diff', '[PATCH] net: diff text', diff + tag),
+                    ('cover', '[PATCH 0/2] net: cover', tag + diff),
+                    ('reply', 'Re: [PATCH] net: isolated reply', tag + diff),
+                ):
+                    archive.add(f'From: Reviewer <reviewer@example.org>\nMessage-ID: <{mid}>\n'
+                                f'Subject: {subject}\n\n{body}')
+            records, _ = dashboard.parse_archive(path, dashboard.DEFAULT_EMAIL)
+
+        self.assertEqual([r['title'] for r in records], ['net: suggestion'])
+        entry = records[0]
+        self.assertTrue(entry['suggestion_only'])
+        self.assertTrue(entry['signals']['suggested_by'])
+        self.assertFalse(entry['signals']['applied'])
+        self.assertIn(('suggested_by', 'credit'), [(e['kind'], e['message_id']) for e in entry['events']])
+        self.assertIn(('applied', 'accepted'), [(e['kind'], e['message_id']) for e in entry['events']])
+        self.assertEqual(topics({'records': records}), {})
 
     def test_stable_failure_does_not_erase_acceptance(self):
         result = self.analyze(message('a', 'Re: [PATCH] net: example', 'Applied to net.', 2),

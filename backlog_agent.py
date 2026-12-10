@@ -124,7 +124,7 @@ def discussion_text(message):
 
 
 def topics(payload):
-    records = {r['id']: r for r in payload.get('records', [])}
+    records = {r['id']: r for r in payload.get('records', []) if not r.get('suggestion_only')}
     groups = [{k: copy.deepcopy(s[k]) for k in ('id', 'title', 'record_ids')} for s in payload.get('series', [])]
     grouped = {rid for g in groups for rid in g['record_ids']}
     groups += [{'id': rid, 'title': r['title'], 'record_ids': [rid]} for rid, r in records.items() if rid not in grouped]
