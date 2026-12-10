@@ -40,7 +40,7 @@ class AnalysisTests(unittest.TestCase):
         self.assertTrue(result['signals']['reviewed'])
         self.assertFalse(result['signals']['mainline'])
 
-    def test_archive_includes_suggestion_credit_without_personal_status(self):
+    def test_archive_counts_accepted_suggestion_credit_without_personal_todos(self):
         tag = 'Suggested-by: Runyu Xiao <RUNYU.XIAO@SEU.EDU.CN>'
         diff = '\n---\ndiff --git a/example.c b/example.c\n'
         with tempfile.TemporaryDirectory() as temp:
@@ -63,10 +63,25 @@ class AnalysisTests(unittest.TestCase):
         entry = records[0]
         self.assertTrue(entry['suggestion_only'])
         self.assertTrue(entry['signals']['suggested_by'])
-        self.assertFalse(entry['signals']['applied'])
+        self.assertTrue(entry['signals']['applied'])
+        self.assertEqual(entry['acceptance_basis'], 'mail_confirmation')
+        self.assertEqual(dashboard.applied_submissions(records, [])['total'], 1)
         self.assertIn(('suggested_by', 'credit'), [(e['kind'], e['message_id']) for e in entry['events']])
         self.assertIn(('applied', 'accepted'), [(e['kind'], e['message_id']) for e in entry['events']])
         self.assertEqual(topics({'records': records}), {})
+
+    def test_suggestion_credit_alone_or_on_older_revision_does_not_count(self):
+        diff = '\n---\ndiff --git a/example.c b/example.c\n'
+        v1 = message('v1', '[PATCH v1] net: example',
+                     f'Suggested-by: Runyu Xiao <{dashboard.DEFAULT_EMAIL}>' + diff)
+        v2 = message('v2', '[PATCH v2] net: example', 'Rationale.' + diff, 2)
+        accepted = message('a', 'Re: [PATCH v2] net: example', 'Applied, thanks.', 3, parent='v2')
+        for messages in ([v1], [v1, v2, accepted]):
+            with self.subTest(messages=len(messages)):
+                result = analyze(messages, dashboard.DEFAULT_EMAIL)
+                self.assertTrue(result['signals']['suggested_by'])
+                self.assertFalse(result['signals']['applied'])
+                self.assertEqual(result['status'], 'Suggested-by')
 
     def test_stable_failure_does_not_erase_acceptance(self):
         result = self.analyze(message('a', 'Re: [PATCH] net: example', 'Applied to net.', 2),

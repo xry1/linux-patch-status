@@ -251,10 +251,12 @@ def analyze(messages, author_email):
                          'submitted_at': next((m.get('date_iso', m.get('date', '')) for m in matching if m in originals), ''),
                          'latest': v == latest})
     if suggestion_only:
-        status = 'Suggested-by'
+        # Credit must belong to the accepted version, rather than an older revision.
+        accepted = accepted and any(assigned[mid] == latest for mid in credits)
+        status = 'Applied' if accepted else 'Suggested-by'
         pending.clear()
     return {'kind': kind, 'latest_version': latest, 'versions': versions, 'events': events,
-            'signals': {'applied': accepted and not suggestion_only, 'reviewed': reviewed,
+            'signals': {'applied': accepted, 'reviewed': reviewed,
                         'acked': acked, 'tested': tested, 'suggested_by': bool(credits),
                         'mainline': not suggestion_only and states.get('mainline', {}).get('kind') == 'applied'},
             'suggestion_only': suggestion_only,

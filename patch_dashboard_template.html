@@ -481,7 +481,7 @@ function seriesRow(s,matched,filtered,q,changed){
   return heading+(open?all.map(r=>recordRow(r,q,changed,{label:seriesMemberLabel(s,r.id),context:filtered&&!matched.has(r.id)})).join(''):'');
 }
 function recordRow(r,q,changed,options={}){
-    const badges=['reviewed','acked','tested','suggested_by'].filter(s=>r.signals?.[s]&&!(s==='suggested_by'&&r.suggestion_only)).map(s=>'<span class="status Reviewed">'+esc(eventNames[s])+'</span>').join(' ');
+    const badges=['reviewed','acked','tested','suggested_by'].filter(s=>r.signals?.[s]&&eventNames[s]!==r.status).map(s=>'<span class="status Reviewed">'+esc(eventNames[s])+'</span>').join(' ');
     const ev=(r.events||[]).filter(e=>e.kind!=='submitted').slice(-4).reverse().map(e=>'<li>'+eventLink(r,e,eventVersion(e)+' · '+scopeName(e.scope)+' · '+e.evidence)+'</li>').join('');
     const attention=(r.attention_items||[]).map(e=>'<div class="attention-note">'+esc(scopeName(e.scope))+' · '+(e.reason==='backport_failure'?'回移失败':e.reason==='backport_pending'?'回移已投递 · 待确认':'需要确认反馈')+'<br>'+mailButton(r,e.message_id,e.evidence)+'<div>'+esc(e.action)+'</div></div>').join('');
     const reply=r.suggestion_only?null:r.messages.filter(isReply).at(-1), unread=unreadCount(r), change=changed.get(r.id);
@@ -489,14 +489,14 @@ function recordRow(r,q,changed,options={}){
     const delta=focusView==='changes'&&change?'<div class="search-hit">新增 '+change.added_message_ids.length+' 封 · 补全 '+change.updated_message_ids.length+' 封'+(change.status_changed?' · 状态 '+esc(change.before)+' → '+esc(change.after):'')+'</div>':'';
     const cveIds=[...new Set(confirmedMatches(r).map(x=>x.id))];
     const cveStatus={pending_review:'有 CVE 关联待核实',unmatched:'官方记录暂未匹配',missing_commit:'缺少已核实修复 commit',error:'本次复查失败或不完整',unqueried:'官方 CVE 尚未查询'}[r.cve_state];
-    const cveText=r.suggestion_only?'—':[cveIds.length?'已确认修复关联 · '+cveIds.join('、'):'',cveStatus].filter(Boolean).join(' · ');
+    const cveText=r.suggestion_only&&!r.signals?.applied?'—':[cveIds.length?'已确认修复关联 · '+cveIds.join('、'):'',cveStatus].filter(Boolean).join(' · ');
     const cover=coverProgress(r);
     const basis=cover?'<div class="patch-meta">'+esc(cover)+'</div>':r.acceptance_basis==='reverted_verified'?'<div class="patch-meta">已核实回退 · 保留历史接收记录</div>':r.acceptance_basis==='mainline_verified'?'<div class="patch-meta">主线历史已核实'+(r.mainline_commits.some(c=>c.attribution==='signed_off')?' · Signed-off-by 参与':'')+'</div>':r.acceptance_basis==='mail_confirmation'?'<div class="patch-meta">明确接收邮件 · 主线未核实</div>':'';
     const related=r.related_mainline_commits?.length?'<div class="attention-note">存在其他作者的同题主线提交，未计入你的 Applied。</div>':'';
     return '<tr data-topic="'+esc(r.id)+'" class="'+(options.label?'series-child':'')+(options.context?' context-row':'')+'"><td>'+(options.label?'<span class="series-label">'+esc(options.label)+(options.context?' · 同系列上下文，未命中筛选':'')+'</span>':'')+'<button class="row-title patch-title" data-record="'+esc(r.id)+'">'+esc(r.title)+'</button><div><span class="badge">'+esc(kindNames[r.kind]||'主题')+'</span><span class="badge">v'+r.latest_version+' · '+r.versions.length+' 个版本</span><span class="badge">'+esc(r.subsystem)+'</span></div>'+delta+(hit?'<div>'+mailButton(r,idOf(hit),'全文命中：'+hit.sender)+'</div>':'')+(reply?'<div class="latest-reply">最近外部回复：'+esc(reply.sender)+' · '+esc(reply.date)+'</div>':'')+'</td><td><span class="status '+esc(r.status.replace(/\s+/g,'-'))+'">'+esc(r.status)+'</span> '+badges+basis+related+attention+'</td><td><div class="patch-meta">'+esc(r.first_date)+' → '+esc(r.last_date)+'</div>'+(waiting(r)?'<div class="patch-meta">等待反馈 '+waitDays(r)+' 天</div>':'')+'<button class="read-button" data-record="'+esc(r.id)+'">Thread messages · '+r.messages.length+' 封</button>'+(unread?'<div class="unread">'+unread+' 封未读回复</div>':'')+'</td><td><div class="patch-meta">'+esc(cveText)+'</div>'+(r.cve_query?.at?'<div class="patch-meta">查询于 '+esc(timeText(r.cve_query.at))+'</div>':'')+'<button class="evidence-link" data-record="'+esc(r.id)+'" data-context="1">查看收录 / 版本 / CVE 依据</button><details><summary>最近状态依据</summary><ul class="evidence">'+(ev||'<li>尚无明确状态语句。</li>')+'</ul></details></td></tr>';
 }
 function cveContext(r){
-  if(r.suggestion_only)return '';
+  if(r.suggestion_only&&!r.signals?.applied)return '';
   const q=r.cve_query||{}, source=q.official_source||{};
   const matches=(items,label)=>(items||[]).map(c=>'<div class="event"><b>'+esc(label)+' · '+safeLink('https://www.cve.org/CVERecord?id='+encodeURIComponent(c.id),c.id)+'</b>'+(c.confirmed_at?'<small>上次确认 '+esc(timeText(c.confirmed_at))+'</small>':'')+'<p>'+esc(c.title||'')+'</p>'+severityHtml(c)+'<code>'+esc(c.commit)+'</code><p>'+safeLink(c.proof?.source,'Linux CNA 修复证据')+' · '+safeLink(c.cvelist?.source,'CVE 官方 JSON')+'</p><small>'+esc(c.proof?.evidence||'')+'</small></div>').join('');
   return '<h3>CVE 修复关联 · 官方记录</h3><p class="legend">'+(q.at?'核查时间：'+esc(timeText(q.at)):'尚未执行官方修复提交匹配')+'。只确认明确的修复 SHA；暂未匹配不代表没有 CVE。</p>'+
