@@ -1,7 +1,7 @@
 {
-  "last_checked_at": "2026-12-14T10:01:57+09:00",
-  "content_updated_at": "2026-12-11T10:01:56+09:00",
-  "check_result": "unchanged",
-  "source": "lore-full-threads-20261214T010152529942Z.mbox.gz",
-  "report_revision": "c5804e07ad1f6e2f:mainline:8dd6e10a987e285f:cve:2026-12-14T01:02:57+00:00:"
+  "last_checked_at": "2026-12-15T10:00:40+09:00",
+  "content_updated_at": "2026-12-15T10:00:40+09:00",
+  "check_result": "updated",
+  "source": "lore-full-threads-20261215T010037146895Z.mbox.gz",
+  "report_revision": "b0e728d41e3660a2:mainline:36615bd89f231c5e:cve:2026-12-15T01:06:59+00:00:"
 }
