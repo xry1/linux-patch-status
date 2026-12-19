@@ -1,8 +1,7 @@
 {
-  "last_checked_at": "2026-12-18T10:06:47+09:00",
-  "content_updated_at": "2026-12-17T10:03:52+09:00",
-  "check_result": "error",
-  "source": "lore-full-threads-20261217T010347500419Z.mbox.gz",
-  "report_revision": "42d7681fdca2857a:mainline:6504676969649848:cve:2026-12-18T01:06:01+00:00:",
-  "error": "Lore 公开归档下载超时（curl 28）"
+  "last_checked_at": "2026-12-19T10:02:31+09:00",
+  "content_updated_at": "2026-12-19T10:02:31+09:00",
+  "check_result": "updated",
+  "source": "lore-full-threads-20261219T010226931891Z.mbox.gz",
+  "report_revision": "b851ef8bf24f1c92:mainline:d33c9ea919023be5:cve:2026-12-19T01:03:20+00:00:"
 }
