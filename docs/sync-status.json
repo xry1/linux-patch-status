@@ -1,7 +1,8 @@
 {
-  "last_checked_at": "2026-12-24T10:00:13+09:00",
+  "last_checked_at": "2026-12-25T10:03:39+09:00",
   "content_updated_at": "2026-12-24T10:00:13+09:00",
-  "check_result": "updated",
+  "check_result": "error",
   "source": "lore-full-threads-20261224T010010911670Z.mbox.gz",
-  "report_revision": "2c31d41f0848c08c:mainline:52412d269a370fc6:cve:2026-12-24T01:01:54+00:00:"
+  "report_revision": "2c31d41f0848c08c:mainline:5db81539a3602419:cve:2026-12-25T01:02:53+00:00:",
+  "error": "本地工作台端口 8765 被不兼容服务占用，Lore 归档未导入"
 }
